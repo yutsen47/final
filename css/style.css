@@ -1,14 +1,14 @@
 :root {
-  --bg:          #1E1D1A;   /* 底色 */
-  --surface:     #141412;   
-  --surface-mid: #252320;   /* nav */
-  --card:        #2C2B27;   /* 商品 */
-  --card-img:    #222120;   /* 商品圖片區 */
+  --bg:          #241c5b;   /* 底色 */
+  --surface:     #2b2266;   /* 卡片、nav、footer */
+  --surface-mid: #311e6c;   /* nav */
+  --card:        #514988;   /* 商品 */
+  --card-img:    #514988;   /* 商品圖片區 */
   --hover:       #3A3732;   /* hover 色 */
-  --accent:      #C4A882;   
-  --border:      #3A3732;   /* 框 */
-  --text:        #E8E2DB;   /* 文字1 */
-  --text-muted:  #8A8680;   /* 文字2 */
+  --accent:      #eef287;   
+  --border:      #fbf9ae;   /* 框 */
+  --text:        #f0f08d;   /* 文字1 */
+  --text-muted:  #f0e68d;   /* 文字2 */
   --radius:      6px;
 }
 
