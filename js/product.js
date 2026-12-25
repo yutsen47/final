@@ -116,28 +116,98 @@ function avgRating(reviews) {
   return reviews.reduce((s, r) => s + r.rating, 0) / reviews.length;
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+
+document.addEventListener('DOMContentLoaded', async () => {
+  console.log('商品詳細頁 JS 已開始執行');
+  // 取得網址上的商品 ID
   const id = parseInt(getParam('id'), 10);
-  if (!id) { location.href = 'shop.html'; return; }
 
-  const found = findProduct(id);
-  if (!found) { location.href = 'shop.html'; return; }
+  if (!id) {
+    location.href = 'shop.html';
+    return;
+  }
 
-  const { product, cat, sub } = found;
+  let apiProducts;
+
+  try {
+
+    // 從 JSP API 取得資料庫商品
+    const response = await fetch('products_api.jsp');
+
+    if (!response.ok) {
+      throw new Error(`HTTP 錯誤：${response.status}`);
+    }
+
+    apiProducts = await response.json();
+
+  } catch (error) {
+
+    console.error('商品資料載入失敗：', error);
+    showToast('商品資料載入失敗，請稍後再試');
+    return;
+
+  }
+
+  // 從資料庫資料尋找指定 ID 的商品
+  const apiItem = apiProducts.find(p => Number(p.id) === id);
+
+  if (!apiItem) {
+    location.href = 'shop.html';
+    return;
+  }
+
+  // 對應原本的商品分類架構
+  const cat = CATEGORIES.find(c => c.name === apiItem.category);
+
+  const sub = cat
+    ? cat.subs.find(s => s.name === apiItem.subcategory)
+    : null;
+
+  if (!cat || !sub) {
+    console.error('找不到商品分類：', apiItem.category, apiItem.subcategory);
+    showToast('商品分類資料不正確');
+    return;
+  }
+
+  // 將資料庫格式轉換成原本前端使用的格式
+  const product = {
+    id: Number(apiItem.id),
+    name: apiItem.name,
+    img: apiItem.image,
+    price: `NT$ ${Number(apiItem.price).toLocaleString('en-US')}`,
+    stock: Number(apiItem.stock),
+    description: apiItem.description
+  };
+
+  // 找出同一子分類的其他商品
+  const subProducts = apiProducts
+    .filter(p =>
+      p.category === apiItem.category &&
+      p.subcategory === apiItem.subcategory
+    )
+    .map(p => ({
+      id: Number(p.id),
+      name: p.name,
+      img: p.image,
+      price: `NT$ ${Number(p.price).toLocaleString('en-US')}`,
+      stock: Number(p.stock)
+    }));
+
   const extra = PRODUCT_EXTRA[id] || {};
   const STORAGE_KEY = `reviews_${id}`;
   const savedReviews = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
   const reviews = [...savedReviews, ...(PRODUCT_REVIEWS[id] || [])];
 
 
-  document.title = `${product.name} — 店名`;
+  document.title = `${product.name} — 午夜書屋`;
 
   document.getElementById('bc-category').textContent = cat.name;
   document.getElementById('bc-product').textContent = product.name;
   document.getElementById('pd-cat-tag').textContent = `${cat.name} › ${sub.name}`;
   document.getElementById('pd-name').textContent = product.name;
   document.getElementById('pd-price').textContent = product.price;
-  document.getElementById('pd-desc').textContent = extra.desc || '精選商品，品質保證。';
+  document.getElementById('pd-desc').textContent =
+    product.description || '精選商品，品質保證。';
 
   const mainImg = document.getElementById('pd-main-img');
   mainImg.src = product.img;
@@ -172,27 +242,83 @@ document.addEventListener('DOMContentLoaded', () => {
   renderRating(reviews);
   renderReviews(reviews);
 
-  const qtyInput = document.getElementById('pd-qty');
-  document.getElementById('qty-minus').onclick = () => {
-    if (parseInt(qtyInput.value) > 1) qtyInput.value = parseInt(qtyInput.value) - 1;
-  };
-  document.getElementById('qty-plus').onclick = () => {
-    if (parseInt(qtyInput.value) < 99) qtyInput.value = parseInt(qtyInput.value) + 1;
-  };
+  
+const qtyInput = document.getElementById('pd-qty');
+const stockElement = document.getElementById('pd-stock');
+const addCartBtn = document.getElementById('pd-add-cart');
 
-  document.getElementById('pd-add-cart').onclick = () => {
+// 顯示資料庫庫存
+console.log('目前商品資料：', product);
+console.log('目前商品庫存：', product.stock);
+
+if (product.stock > 0) {
+    stockElement.textContent = `庫存：${product.stock} 件`;
+    addCartBtn.disabled = false;
+    qtyInput.disabled = false;
+    qtyInput.value = 1;
+    qtyInput.max = product.stock;
+} else {
+    stockElement.textContent = '目前缺貨';
+    addCartBtn.disabled = true;
+    qtyInput.disabled = true;
+    qtyInput.value = 0;
+}
+
+// 減少購買數量
+document.getElementById('qty-minus').onclick = () => {
+    const currentQty = parseInt(qtyInput.value) || 1;
+
+    if (currentQty > 1) {
+        qtyInput.value = currentQty - 1;
+    }
+};
+
+// 增加購買數量
+document.getElementById('qty-plus').onclick = () => {
+    const currentQty = parseInt(qtyInput.value) || 1;
+
+    if (currentQty < product.stock) {
+        qtyInput.value = currentQty + 1;
+    }
+};
+
+addCartBtn.onclick = async () => {
+
+    if (product.stock <= 0) {
+        showToast('目前商品缺貨，無法加入購物車', 'error');
+        return;
+    }
+
     if (!currentUser) {
-      showAuthModal();
-      showToast('請先登入才能加入購物車', 'error');
-      return;
+        showAuthModal();
+        showToast('請先登入才能加入購物車', 'error');
+        return;
     }
+
     const qty = Math.max(1, parseInt(qtyInput.value) || 1);
-    for (let i = 0; i < qty; i++) {
-      dbAddToCart(product.id, product.name, product.price, product.img);
+
+    if (qty > product.stock) {
+        showToast('購買數量超過目前庫存', 'error');
+        return;
     }
+
+    const result = await dbAddToCart(
+        product.id,
+        product.name,
+        product.price,
+        product.img,
+        qty
+    );
+
+    if (!result || !result.success) {
+        showToast(result?.message || '加入購物車失敗', 'error');
+        return;
+    }
+
     updateBadge();
     showToast(`✓ 已加入購物車：${product.name} × ${qty}`);
-  };
+};
+
 
   const wishBtn = document.getElementById('pd-wishlist');
   wishBtn.onclick = () => {
@@ -201,7 +327,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
 
 
-  const related = sub.products.filter(p => p.id !== id).slice(0, 4);
+  const related = subProducts.filter(p => p.id !== id).slice(0, 4);
   const grid = document.getElementById('pd-related-grid');
   if (related.length) {
     related.forEach(p => {

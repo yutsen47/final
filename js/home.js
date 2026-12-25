@@ -20,19 +20,14 @@ function buildSlide(p, index) {
   const div = document.createElement('div');
   div.className = 'carousel-slide' + (index === 0 ? ' active' : '');
   div.innerHTML = `
-    <div class="slide-bg" style="background-image:url('${p.img}')"></div>
-    <div class="slide-overlay">
-      <div class="slide-center">
-        <img class="slide-img" src="${p.img}" alt="${p.name}" />
-      </div>
-      <div class="slide-info">
-        <h2 class="slide-name">${p.name}</h2>
-        <div class="slide-meta">
-          <span class="slide-badge">精選推薦</span>
-          <p class="slide-price">${p.price}</p>
-          <a href="product.html?id=${p.id}" class="slide-cta">立即購買</a>
-        </div>
-      </div>
+    <div class="carousel-info">
+        <p>${p.name}</p>
+        <span>精選推薦</span>
+        <p>${p.price}</p>
+
+        <a href="product.html?id=${p.id}" class="btn-accent">
+            立即購買
+        </a>
     </div>
   `;
   return div;
@@ -40,12 +35,18 @@ function buildSlide(p, index) {
 
 function goTo(index) {
   const slides = document.querySelectorAll('.carousel-slide');
-  const dots   = document.querySelectorAll('.carousel-dot');
+  const dots = document.querySelectorAll('.carousel-dot');
+
+  if (slides.length === 0 || dots.length === 0) return;
+
   slides[current].classList.remove('active');
   dots[current].classList.remove('active');
+
   current = (index + carouselProducts.length) % carouselProducts.length;
+
   slides[current].classList.add('active');
   dots[current].classList.add('active');
+
   resetProgress();
 }
 
@@ -77,8 +78,15 @@ function renderCarousel() {
   document.getElementById('carousel-prev').addEventListener('click', () => { stopAuto(); goTo(current - 1); startAuto(); });
   document.getElementById('carousel-next').addEventListener('click', () => { stopAuto(); goTo(current + 1); startAuto(); });
   const hero = document.getElementById('hero-carousel');
-  hero.addEventListener('mouseenter', stopAuto);
-  hero.addEventListener('mouseleave', startAuto);
+  function startAuto() {
+    stopAuto();
+    autoTimer = setInterval(() => goTo(current + 1), CAROUSEL_INTERVAL);
+  }
+
+  function stopAuto() {
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
   resetProgress();
   startAuto();
 }
@@ -95,27 +103,23 @@ function renderBestsellers() {
     card.style.animationDelay = `${i * 0.07}s`;
     card.innerHTML = `
       <a href="product.html?id=${p.id}" class="card-img-link">
-        <div class="card-img">
-          <img src="${p.img}" alt="${p.name}" loading="lazy" />
-        </div>
+          <div class="card-img-wrap">
+              <img src="${p.img}" alt="${p.name}" loading="lazy">
+          </div>
       </a>
+
       <div class="card-body">
-        <div class="card-name">${p.name}</div>
-        <div class="card-footer">
-          <span class="price">${p.price}</span>
-          <button class="add-cart-btn"
-            data-id="${p.id}"
-            data-name="${p.name}"
-            data-price="${p.price}"
-            data-img="${p.img}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="9" cy="21" r="1"/>
-              <circle cx="20" cy="21" r="1"/>
-              <path d="M1 1h4l2.68 13.39a2 2 0 001.98 1.61H20a2 2 0 001.96-1.61L23 6H6"/>
-            </svg>
-            加入
+          <p class="card-name">${p.name}</p>
+          <p class="card-price">${p.price}</p>
+
+          <button
+              class="add-cart-btn"
+              data-id="${p.id}"
+              data-name="${p.name}"
+              data-price="${p.price}"
+              data-img="${p.img}">
+              加入購物車
           </button>
-        </div>
       </div>
     `;
     grid.appendChild(card);

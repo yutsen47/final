@@ -6,7 +6,62 @@ let db = null;
 
 const SHIPPING_FEE = 60;
 const FREE_SHIPPING_THRESHOLD = 1000;
+async function callUserAPI(action, data = {}) {
+    try {
+        const response = await fetch('user_api.jsp', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+                'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            body: new URLSearchParams({
+                action: action,
+                ...data
+            })
+        });
 
+        if (!response.ok) {
+            throw new Error('伺服器回應錯誤：' + response.status);
+        }
+
+        return await response.json();
+
+    } catch (error) {
+        console.error('會員 API 錯誤：', error);
+        return {
+            success: false,
+            message: '無法連接伺服器，請稍後再試'
+        };
+    }
+}
+// ===================================
+// MySQL 購物車 API
+// ===================================
+async function callCartAPI(action, data = {}) {
+    try {
+        const response = await fetch(
+          `cart_api.jsp?action=${action}`,
+          {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: {
+                  'Content-Type': 'application/json'
+              },
+              body: JSON.stringify(data)
+          }
+      );
+
+        return await response.json();
+
+    } catch (error) {
+        console.error('購物車 API 錯誤：', error);
+
+        return {
+            success: false,
+            message: '無法連接購物車伺服器'
+        };
+    }
+}
 function saveDB() {
   const data = db.export();
   const chars = new Array(data.length);
@@ -45,57 +100,168 @@ function nowStr() {
   return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function loadSession() {
-  try {
-    const s = localStorage.getItem('store_session');
-    if (!s) return null;
-    const saved = JSON.parse(s);
-    return queryOne('SELECT id, username, email, phone, address, created_at FROM users WHERE id = ?', [saved.id]);
-  } catch { return null; }
+async function loadSession() {
+    const result = await callUserAPI('check');
+
+    if (result.success && result.user) {
+        return result.user;
+    }
+
+    return null;
 }
+
 function saveSession(user) {
   if (user) localStorage.setItem('store_session', JSON.stringify({ id: user.id }));
   else      localStorage.removeItem('store_session');
 }
 
 
-function dbRegister(username, email, password) {
-  if (!username?.trim() || !password) return { error: '帳號與密碼必填' };
-  username = username.trim();
-  if (queryOne('SELECT id FROM users WHERE username = ?', [username])) return { error: '此帳號已存在' };
-  const id   = insertSQL('INSERT INTO users (username,email,password,created_at) VALUES (?,?,?,?)', [username, email||'', password, nowStr()]);
-  const user = queryOne('SELECT id,username,email,phone,address,created_at FROM users WHERE id = ?', [id]);
-  return { success: true, user };
+// ===================================
+// MySQL 會員註冊
+// ===================================
+async function dbRegister(username, email, password) {
+
+    if (!username?.trim() || !password) {
+        return {
+            success: false,
+            error: '帳號與密碼必填'
+        };
+    }
+
+    const result = await callUserAPI('register', {
+        username: username.trim(),
+        email: email || '',
+        password: password
+    });
+
+    return {
+        success: result.success,
+        error: result.success ? '' : result.message,
+        message: result.message
+    };
 }
 
-function dbLogin(username, password) {
-  const user = queryOne('SELECT id,username,email,phone,address,created_at FROM users WHERE username=? AND password=?', [username, password]);
-  return user ? { success: true, user } : { error: '帳號或密碼錯誤' };
+async function dbLogin(username, password) {
+
+    const result = await callUserAPI('login', {
+        username: username.trim(),
+        password: password
+    });
+
+    if (!result.success) {
+        return {
+            success: false,
+            error: result.message
+        };
+    }
+
+    return {
+        success: true,
+        user: result.user
+    };
 }
 
-function reloadCart() {
-  cartItems = currentUser
-    ? queryAll('SELECT * FROM cart_items WHERE user_id = ?', [currentUser.id])
-    : [];
+// ===================================
+// MySQL 購物車功能
+// ===================================
+
+// 讀取購物車
+async function reloadCart() {
+
+    if (!currentUser) {
+        cartItems = [];
+        updateBadge();
+        return;
+    }
+
+    const result = await callCartAPI('list');
+
+    if (!result.success) {
+        console.error('讀取購物車失敗：', result.message);
+        return;
+    }
+
+    cartItems = result.items.map(item => ({
+        id: item.id,
+        product_id: item.product_id,
+        name: item.name,
+        price: 'NT$ ' + Number(item.price).toLocaleString('en-US'),
+        img: item.img,
+        quantity: item.quantity,
+        stock: item.stock
+    }));
+
+    updateBadge();
 }
 
-function dbAddToCart(productId, name, price, img) {
-  if (!currentUser) return;
-  const ex = queryOne('SELECT id FROM cart_items WHERE user_id=? AND product_id=?', [currentUser.id, productId]);
-  if (ex) runSQL('UPDATE cart_items SET quantity=quantity+1 WHERE id=?', [ex.id]);
-  else    insertSQL('INSERT INTO cart_items (user_id,product_id,name,price,img) VALUES (?,?,?,?,?)', [currentUser.id, productId, name, price, img]);
-  reloadCart();
+
+// 加入購物車
+async function dbAddToCart(productId, name, price, img, quantity = 1) {
+
+    if (!currentUser) {
+        return {
+            success: false,
+            message: '請先登入'
+        };
+    }
+
+    const result = await callCartAPI('add', {
+        product_id: productId,
+        quantity: quantity
+    });
+
+    if (result.success) {
+        await reloadCart();
+    }
+
+    return result;
 }
 
-function dbUpdateCart(id, qty) {
-  if (qty < 1) runSQL('DELETE FROM cart_items WHERE id=? AND user_id=?', [id, currentUser.id]);
-  else         runSQL('UPDATE cart_items SET quantity=? WHERE id=? AND user_id=?', [qty, id, currentUser.id]);
-  reloadCart();
+
+// 修改購物車數量
+async function dbUpdateCart(id, qty) {
+    if (!currentUser) {
+        return {
+            success: false,
+            message: '請先登入'
+        };
+    }
+
+    if (qty < 1) {
+        return await dbRemoveCart(id);
+    }
+
+    const result = await callCartAPI('update', {
+        id: id,
+        quantity: qty
+    });
+
+    if (result.success) {
+        await reloadCart();
+    }
+
+    return result;
 }
 
-function dbRemoveCart(id) {
-  runSQL('DELETE FROM cart_items WHERE id=? AND user_id=?', [id, currentUser.id]);
-  reloadCart();
+
+// 刪除購物車商品
+async function dbRemoveCart(id) {
+    if (!currentUser) {
+        return {
+            success: false,
+            message: '請先登入'
+        };
+    }
+
+    const result = await callCartAPI('remove', {
+        id: id
+    });
+
+    if (result.success) {
+        await reloadCart();
+    }
+
+    return result;
 }
 
 function dbCheckout() {
@@ -231,7 +397,15 @@ function setAuthErr(msg) {
   msg ? el.removeAttribute('hidden') : el.setAttribute('hidden','');
 }
 
-function showCartDrawer() { renderCart(); document.getElementById('cart-overlay').classList.add('visible'); }
+async function showCartDrawer() {
+    if (currentUser) {
+        await reloadCart();
+    }
+
+    renderCart();
+
+    document.getElementById('cart-overlay').classList.add('visible');
+}
 function hideCartDrawer() { document.getElementById('cart-overlay').classList.remove('visible'); }
 
 function renderCart() {
@@ -317,23 +491,53 @@ function hideCheckoutModal() {
 }
 
 function setupEvents() {
-  document.addEventListener('click', e => {
+  document.addEventListener('click', async e => {
     const addBtn = e.target.closest('.add-cart-btn');
+
     if (addBtn) {
-      createRipple(e, addBtn);
-      if (!currentUser) { showAuthModal(); showToast('請先登入才能加入購物車','error'); return; }
-      dbAddToCart(parseInt(addBtn.dataset.id), addBtn.dataset.name, addBtn.dataset.price, addBtn.dataset.img);
-      updateBadge();
-      showToast(`✓ ${addBtn.dataset.name} 已加入購物車`);
-      return;
-    }
+        createRipple(e, addBtn);
+
+        if (!currentUser) {
+            showAuthModal();
+            showToast('請先登入才能加入購物車', 'error');
+            return;
+        }
+
+        const result = await dbAddToCart(
+            parseInt(addBtn.dataset.id),
+            addBtn.dataset.name,
+            addBtn.dataset.price,
+            addBtn.dataset.img
+        );
+
+        if (!result.success) {
+            showToast(result.message || '加入購物車失敗', 'error');
+            return;
+        }
+
+    showToast(`✓ ${addBtn.dataset.name} 已加入購物車`);
+    return;
+}
     if (e.target.closest('#cart-btn'))     { createRipple(e, e.target.closest('#cart-btn')); showCartDrawer(); return; }
     if (e.target.closest('#auth-btn'))     { showAuthModal(); return; }
-    if (e.target.closest('#logout-btn'))   {
-      currentUser = null; cartItems = [];
-      saveSession(null); updateHeader(null);
-      showToast('已登出'); return;
+    if (e.target.closest('#logout-btn')) {
+        const result = await callUserAPI('logout');
+
+        if (!result.success) {
+            showToast(result.message || '登出失敗', 'error');
+            return;
+        }
+
+        currentUser = null;
+        cartItems = [];
+
+        updateHeader(null);
+        hideCartDrawer();
+
+        showToast('已成功登出');
+        return;
     }
+
     if (e.target.id==='auth-overlay'     || e.target.closest('#auth-close'))     { hideAuthModal(); return; }
     if (e.target.id==='cart-overlay'     || e.target.closest('#cart-close'))     { hideCartDrawer(); return; }
     if (e.target.id==='checkout-overlay' || e.target.closest('#checkout-close') || e.target.closest('#cancel-order')) { hideCheckoutModal(); return; }
@@ -341,11 +545,34 @@ function setupEvents() {
     if (tab) { switchTab(tab.dataset.tab); return; }
     const qtyBtn = e.target.closest('.qty-btn');
     if (qtyBtn) {
-      const newQty = parseInt(qtyBtn.dataset.qty) + (qtyBtn.dataset.action==='inc' ? 1 : -1);
-      dbUpdateCart(qtyBtn.dataset.id, newQty); updateBadge(); renderCart(); return;
+        const newQty = parseInt(qtyBtn.dataset.qty) +
+            (qtyBtn.dataset.action === 'inc' ? 1 : -1);
+
+        const result = await dbUpdateCart(
+            qtyBtn.dataset.id,
+            newQty
+        );
+
+        if (!result.success) {
+            showToast(result.message || '修改數量失敗', 'error');
+        }
+
+        renderCart();
+        return;
     }
     const rmBtn = e.target.closest('.cart-remove');
-    if (rmBtn) { dbRemoveCart(rmBtn.dataset.id); updateBadge(); renderCart(); return; }
+    if (rmBtn) {
+        const result = await dbRemoveCart(rmBtn.dataset.id);
+
+        if (!result.success) {
+            showToast(result.message || '刪除商品失敗', 'error');
+            return;
+        }
+
+        renderCart();
+        showToast('已移除商品');
+        return;
+    }
     if (e.target.closest('#go-checkout'))   { hideCartDrawer(); showCheckoutModal(); return; }
     if (e.target.closest('#confirm-order')) {
       const result = dbCheckout();
@@ -359,24 +586,60 @@ function setupEvents() {
     }
   });
 
-  document.addEventListener('submit', e => {
-    if (e.target.id === 'login-form') {
-      e.preventDefault();
-      const res = dbLogin(document.getElementById('login-username').value.trim(), document.getElementById('login-password').value);
-      if (res.error) { setAuthErr(res.error); return; }
-      currentUser = res.user; reloadCart(); saveSession(currentUser);
-      updateHeader(currentUser); hideAuthModal();
-      showToast(`歡迎回來，${currentUser.username}！`);
-    }
-    if (e.target.id === 'register-form') {
-      e.preventDefault();
-      const res = dbRegister(document.getElementById('reg-username').value.trim(), document.getElementById('reg-email').value.trim(), document.getElementById('reg-password').value);
-      if (res.error) { setAuthErr(res.error); return; }
-      currentUser = res.user; reloadCart(); saveSession(currentUser);
-      updateHeader(currentUser); hideAuthModal();
-      showToast(`歡迎加入，${currentUser.username}！`);
-    }
+  
+  document.addEventListener('submit', async e => {
+      if (e.target.id === 'login-form') {
+          e.preventDefault();
+
+          const username = document.getElementById('login-username').value.trim();
+          const password = document.getElementById('login-password').value;
+
+          const res = await dbLogin(username, password);
+
+          if (!res.success) {
+              setAuthErr(res.error);
+              return;
+          }
+
+          currentUser = res.user;
+          await reloadCart();
+
+          updateHeader(currentUser);
+          hideAuthModal();
+
+          showToast(`歡迎回來，${currentUser.username}！`);
+      }
+      if (e.target.id === 'register-form') {
+          e.preventDefault();
+
+          const username = document.getElementById('reg-username').value.trim();
+          const email = document.getElementById('reg-email').value.trim();
+          const password = document.getElementById('reg-password').value;
+
+          const res = await dbRegister(username, email, password);
+
+          if (!res.success) {
+              setAuthErr(res.error);
+              return;
+          }
+
+          const loginResult = await dbLogin(username, password);
+
+          if (!loginResult.success) {
+              setAuthErr('註冊成功，但自動登入失敗，請手動登入。');
+              return;
+          }
+
+          currentUser = loginResult.user;
+          await reloadCart();
+
+          updateHeader(currentUser);
+          hideAuthModal();
+
+          showToast(`歡迎加入，${currentUser.username}！`);
+      }
   });
+
 }
 
 
@@ -433,12 +696,20 @@ window.APP_READY = (async () => {
   try { db.run("ALTER TABLE users ADD COLUMN address TEXT DEFAULT ''"); } catch {}
   saveDB();
 
+  
   injectModals();
+  currentUser = await loadSession();
 
-  currentUser = loadSession();
-  if (currentUser) reloadCart();
+  
+  if (currentUser) {
+      await reloadCart();
+  } else {
+      cartItems = [];
+  }
+
   updateHeader(currentUser);
   setupEvents();
 
   document.dispatchEvent(new Event('app-ready'));
 })();
+
